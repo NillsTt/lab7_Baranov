@@ -447,3 +447,176 @@ class UDPClient:
         finally:
             self.socket.close()
 
+# Упражнение 6
+
+import selectors
+import socket
+import sys
+from datetime import datetime
+
+class SelectorServer:
+    """Сервер с использованием селекторов для мультиплексирования I/O"""
+    
+    def __init__(self, host='localhost', port=9090):
+        self.host = host
+        self.port = port
+        self.selector = selectors.DefaultSelector()
+        self.server_socket = None
+        self.running = False
+        
+    def accept_connection(self, server_socket):
+        """Принятие нового соединения"""
+        try:
+            client_socket, client_address = server_socket.accept()
+            client_socket.setblocking(False)
+            print(f"Подключен клиент: {client_address}")
+            
+            self.selector.register(
+                client_socket, 
+                selectors.EVENT_READ, 
+                self.handle_client
+            )
+        except Exception as e:
+            print(f"Ошибка при принятии соединения: {e}")
+    
+    def handle_client(self, client_socket):
+        """Обработка данных от клиента"""
+        try:
+            data = client_socket.recv(1024)
+            
+            if data:
+                message = data.decode('utf-8')
+                print(f"Получено: {message}")
+                
+                if message.lower() == 'shutdown':
+                    print("Получена команда завершения работы сервера")
+                    self.running = False
+                    return
+                
+                response = f"Эхо: {message}"
+                client_socket.sendall(response.encode('utf-8'))
+            else:
+                print(f"Клиент {client_socket.getpeername()} отключился")
+                self.selector.unregister(client_socket)
+                client_socket.close()
+                
+        except ConnectionResetError:
+            print(f"Клиент неожиданно разорвал соединение")
+            self.selector.unregister(client_socket)
+            client_socket.close()
+        except Exception as e:
+            print(f"Ошибка при обработке клиента: {e}")
+            self.selector.unregister(client_socket)
+            client_socket.close()
+    
+    def start(self):
+        """Запуск сервера"""
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server_socket.bind((self.host, self.port))
+        self.server_socket.listen(100)
+        self.server_socket.setblocking(False)
+
+        self.selector.register(
+            self.server_socket, 
+            selectors.EVENT_READ, 
+            self.accept_connection
+        )
+        
+        self.running = True
+        print(f"Сервер с селекторами запущен на {self.host}:{self.port}")
+        print("Ожидание соединений... (нажмите Ctrl+C для остановки)")
+
+        import threading
+        monitor_thread = threading.Thread(target=self.monitor_console, daemon=True)
+        monitor_thread.start()
+        
+        try:
+            while self.running:
+                events = self.selector.select(timeout=1)
+                
+                if not events:
+                    continue
+                
+                for key, mask in events:
+                    callback = key.data
+                    callback(key.fileobj)
+                    
+        except KeyboardInterrupt:
+            print("\nОстановка сервера...")
+        finally:
+            self.stop()
+    
+    def monitor_console(self):
+        """Мониторинг команд с консоли"""
+        while self.running:
+            try:
+                import sys
+                import select
+                
+                if sys.stdin in select.select([sys.stdin], [], [], 1)[0]:
+                    command = sys.stdin.readline().strip()
+                    
+                    if command.lower() == 'stop':
+                        print("Остановка сервера...")
+                        self.running = False
+                        break
+                    elif command.lower() == 'status':
+                        registered = len(self.selector.get_map())
+                        print(f"Активных соединений: {registered - 1}")
+            except:
+                pass
+    
+    def stop(self):
+        """Остановка сервера и закрытие всех соединений"""
+        self.running = False
+
+        for key in self.selector.get_map().values():
+            try:
+                key.fileobj.close()
+            except:
+                pass
+        
+        self.selector.close()
+        print("Сервер остановлен")
+
+
+class SelectorClient:
+    """Клиент для тестирования сервера с селекторами"""
+    
+    def __init__(self, client_id=1, host='localhost', port=9090):
+        self.client_id = client_id
+        self.host = host
+        self.port = port
+        
+    def run(self):
+        """Запуск клиента"""
+        client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        
+        try:
+            client_socket.connect((self.host, self.port))
+            print(f"Клиент {self.client_id} подключен к серверу")
+            
+            messages = [
+                f"Привет! Я клиент {self.client_id}",
+                f"Сообщение номер 1 от клиента {self.client_id}",
+                f"Сообщение номер 2 от клиента {self.client_id}",
+                "exit"
+            ]
+            
+            import time
+            for message in messages:
+                if message == "exit":
+                    client_socket.sendall(message.encode('utf-8'))
+                    break
+                
+                client_socket.sendall(message.encode('utf-8'))
+                response = client_socket.recv(1024)
+                print(f"Клиент {self.client_id} получил: {response.decode('utf-8')}")
+                time.sleep(1)
+                
+        except Exception as e:
+            print(f"Клиент {self.client_id} ошибка: {e}")
+        finally:
+            client_socket.close()
+            print(f"Клиент {self.client_id} завершил работу")
