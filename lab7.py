@@ -149,3 +149,178 @@ def advanced_server():
         server_socket.close()
         logging.info("Сервер остановлен")
 
+# Упражнение 2
+
+import socket
+import threading
+import time
+from datetime import datetime
+
+class MultiThreadedServer:
+    """Многопоточный сервер для обслуживания нескольких клиентов"""
+    
+    def __init__(self, host='localhost', port=9090):
+        self.host = host
+        self.port = port
+        self.server_socket = None
+        self.clients = {}
+        self.running = False
+        
+    def handle_client(self, client_socket, client_address):
+        """Обработка клиента в отдельном потоке"""
+        client_id = f"{client_address[0]}:{client_address[1]}"
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] Поток {threading.current_thread().name} - Клиент {client_id} подключен")
+        
+        try:
+            while self.running:
+                client_socket.settimeout(1.0)
+                
+                try:
+                    data = client_socket.recv(1024)
+                    if not data:
+                        break
+                    
+                    message = data.decode('utf-8')
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] От {client_id}: {message}")
+                    
+                    response = f"Эхо: {message}"
+                    client_socket.sendall(response.encode('utf-8'))
+                    
+                except socket.timeout:
+                    continue
+                except ConnectionResetError:
+                    print(f"Клиент {client_id} разорвал соединение")
+                    break
+                    
+        except Exception as e:
+            print(f"Ошибка при обработке клиента {client_id}: {e}")
+        finally:
+            self.remove_client(client_id, client_socket)
+    
+    def remove_client(self, client_id, client_socket):
+        """Удаление клиента из списка активных"""
+        if client_id in self.clients:
+            del self.clients[client_id]
+        client_socket.close()
+        print(f"Клиент {client_id} отключен. Активных клиентов: {len(self.clients)}")
+    
+    def start(self):
+        """Запуск сервера"""
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server_socket.bind((self.host, self.port))
+        self.server_socket.listen(10)
+        self.running = True
+        
+        print(f"Многопоточный сервер запущен на {self.host}:{self.port}")
+        print("Ожидание подключений...")
+
+        monitor_thread = threading.Thread(target=self.monitor_commands, daemon=True)
+        monitor_thread.start()
+        
+        try:
+            while self.running:
+                try:
+                    client_socket, client_address = self.server_socket.accept()
+                    client_id = f"{client_address[0]}:{client_address[1]}"
+                    self.clients[client_id] = client_socket
+                    
+                    client_thread = threading.Thread(
+                        target=self.handle_client,
+                        args=(client_socket, client_address),
+                        name=f"ClientHandler-{client_id}"
+                    )
+                    client_thread.daemon = True
+                    client_thread.start()
+                    
+                    print(f"Новое подключение: {client_id}. Всего клиентов: {len(self.clients)}")
+                    
+                except socket.timeout:
+                    continue
+                    
+        except KeyboardInterrupt:
+            print("\nПолучен сигнал остановки сервера...")
+        finally:
+            self.stop()
+    
+    def monitor_commands(self):
+        """Мониторинг команд с консоли сервера"""
+        while self.running:
+            command = input().strip().lower()
+            if command == 'status':
+                print(f"Активных клиентов: {len(self.clients)}")
+                for client_id in self.clients:
+                    print(f"  - {client_id}")
+            elif command == 'stop':
+                print("Остановка сервера...")
+                self.running = False
+                break
+    
+    def stop(self):
+        """Остановка сервера"""
+        print("Остановка сервера и закрытие всех соединений...")
+        self.running = False
+        
+        for client_socket in self.clients.values():
+            try:
+                client_socket.close()
+            except:
+                pass
+        self.clients.clear()
+        
+        if self.server_socket:
+            self.server_socket.close()
+        
+        print("Сервер остановлен")
+
+
+class TestClient:
+    """Клиент для тестирования многопоточного сервера"""
+    
+    def __init__(self, client_id, host='localhost', port=9090):
+        self.client_id = client_id
+        self.host = host
+        self.port = port
+        
+    def run(self):
+        """Запуск клиента"""
+        try:
+            client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            client_socket.connect((self.host, self.port))
+            
+            messages = [
+                f"Привет от клиента {self.client_id}!",
+                f"Сообщение #{self.client_id}.1",
+                f"Сообщение #{self.client_id}.2",
+                "exit"
+            ]
+            
+            for message in messages:
+                client_socket.sendall(message.encode('utf-8'))
+                response = client_socket.recv(1024)
+                print(f"Клиент {self.client_id} получил: {response.decode('utf-8')}")
+                time.sleep(0.5)
+                
+            client_socket.close()
+            
+        except Exception as e:
+            print(f"Клиент {self.client_id} ошибка: {e}")
+
+
+def test_multi_threaded():
+    """Тестирование многопоточного сервера"""
+    import sys
+    
+    if len(sys.argv) > 1 and sys.argv[1] == 'server':
+        server = MultiThreadedServer()
+        server.start()
+    else:
+        import threading
+        clients = [TestClient(i) for i in range(3)]
+        threads = [threading.Thread(target=c.run) for c in clients]
+        
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
