@@ -324,3 +324,126 @@ def test_multi_threaded():
         for t in threads:
             t.join()
 
+# Упражнения 3 и 4 сделаны в итоговой работе lab8
+
+# Упражнение 5
+
+import socket
+import time
+from datetime import datetime
+
+class UDPServer:
+    """UDP сервер"""
+    
+    def __init__(self, host='localhost', port=9090):
+        self.host = host
+        self.port = port
+        self.socket = None
+        self.running = False
+        self.clients = set()
+    
+    def start(self):
+        """Запуск UDP сервера"""
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.bind((self.host, self.port))
+        self.running = True
+        
+        print(f"UDP сервер запущен на {self.host}:{self.port}")
+        print("Ожидание сообщений... (введите 'stop' в консоли для остановки)")
+        
+        import sys
+        import select
+        
+        try:
+            while self.running:
+                if sys.stdin in select.select([sys.stdin], [], [], 0.1)[0]:
+                    command = sys.stdin.readline().strip()
+                    if command.lower() == 'stop':
+                        print("Остановка сервера...")
+                        break
+                    elif command.lower() == 'status':
+                        print(f"Активных клиентов (недавние отправители): {len(self.clients)}")
+                        for client in self.clients:
+                            print(f"  - {client}")
+                
+                try:
+                    self.socket.settimeout(0.1)
+                    data, client_address = self.socket.recvfrom(4096)
+                    
+                    self.clients.add(client_address)
+                    
+                    message = data.decode('utf-8')
+                    timestamp = datetime.now().strftime('%H:%M:%S')
+                    print(f"[{timestamp}] От {client_address}: {message}")
+                    
+                    if message.lower() == 'exit':
+                        response = "Соединение закрыто"
+                        print(f"Клиент {client_address} запросил отключение")
+                    elif message.lower() == 'status':
+                        response = f"Сервер работает, обработано {len(self.clients)} клиентов"
+                    else:
+                        response = f"Эхо: {message}"
+                    
+                    self.socket.sendto(response.encode('utf-8'), client_address)
+                    
+                except socket.timeout:
+                    continue
+                    
+        except KeyboardInterrupt:
+            print("\nПолучен сигнал остановки...")
+        finally:
+            self.stop()
+    
+    def stop(self):
+        """Остановка UDP сервера"""
+        self.running = False
+        if self.socket:
+            self.socket.close()
+        print("UDP сервер остановлен")
+
+
+class UDPClient:
+    """UDP клиент с интерактивным вводом"""
+    
+    def __init__(self, host='localhost', port=9090):
+        self.host = host
+        self.port = port
+        self.socket = None
+    
+    def start(self):
+        """Запуск UDP клиента"""
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server_address = (self.host, self.port)
+        
+        print(f"UDP клиент запущен (сервер: {self.host}:{self.port})")
+        print("Введите сообщения для отправки. 'exit' - завершить работу")
+        print("Доступные команды: 'status', 'help'")
+        
+        try:
+            self.socket.settimeout(2.0)
+            
+            while True:
+                message = input("Сообщение: ").strip()
+                
+                if not message:
+                    continue
+
+                self.socket.sendto(message.encode('utf-8'), server_address)
+                
+                if message.lower() == 'exit':
+                    print("Завершение работы клиента...")
+                    break
+
+                try:
+                    response, server = self.socket.recvfrom(4096)
+                    print(f"Ответ от сервера: {response.decode('utf-8')}")
+                except socket.timeout:
+                    print("Таймаут: сервер не ответил")
+                    
+        except ConnectionRefusedError:
+            print("Ошибка: Сервер не доступен")
+        except KeyboardInterrupt:
+            print("\nПрерывание работы клиента")
+        finally:
+            self.socket.close()
+
